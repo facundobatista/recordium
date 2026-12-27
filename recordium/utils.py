@@ -16,6 +16,7 @@
 
 import appdirs
 import os
+import tempfile
 
 def _ensure_dir_exists(dirpath):
     """If the directory doesn't exist, create it."""
@@ -43,27 +44,24 @@ config_basedir = app.user_config_dir
 
 
 class SafeSaver(object):
-    """A safe saver to disk.
-
-    It saves to a .tmp and moves into final destination, and other
-    considerations.
-    """
+    """Write beside the final target and replace it without removing symlinks."""
 
     def __init__(self, fname):
-        self.fname = fname
-        self.tmp = fname + ".tmp"
+        self.fname = os.path.realpath(fname)
         self.fh = None
 
     def __enter__(self):
-        self.fh = open(self.tmp, 'wb')
+        self.fh = tempfile.NamedTemporaryFile(
+            mode='wb', dir=os.path.dirname(self.fname), delete=False)
         return self.fh
 
-    def __exit__(self, *exc_data):
-        self.fh.close()
-
-        # only move into final destination if all went ok
-        if exc_data == (None, None, None):
-            if os.path.exists(self.fname):
-                # in Windows we need to remove the old file first
-                os.remove(self.fname)
-            os.rename(self.tmp, self.fname)
+    def __exit__(self, exc_type, exc_value, traceback):
+        saved = False
+        try:
+            self.fh.close()
+            if exc_type is None:
+                os.replace(self.fh.name, self.fname)
+                saved = True
+        finally:
+            if not saved:
+                os.remove(self.fh.name)
