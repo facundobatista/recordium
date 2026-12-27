@@ -69,7 +69,7 @@ class _Config(object):
             logger.debug("Saving: %s", self._data)
             with SafeSaver(FILEPATH) as fh:
                 pickle.dump(self._data, fh)
-                self._needs_save = 0
+            self._needs_save = 0
 
 
 config = _Config()

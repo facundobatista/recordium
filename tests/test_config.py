@@ -15,26 +15,57 @@
 # For further info, check  https://github.com/facundobatista/recordium
 
 import os
+import tempfile
 from unittest import TestCase, mock
 
 from recordium import config
 
 class TestConfig(TestCase):
     """Tests for config module."""
-    TEMP_FILENAME = "/tmp/recordium.cfg"
 
     def setUp(self):
-        """Set up. Patch FILEPATH. Creates a fake config."""
-        self.config_patch = mock.patch("recordium.config.FILEPATH")
-        config.FILEPATH = self.config_patch.start()
-        config.FILEPATH = self.TEMP_FILENAME
+        """Keep each configuration and its links in a private directory."""
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.filename = os.path.join(directory.name, 'recordium.cfg')
+        filepath = mock.patch('recordium.config.FILEPATH', self.filename)
+        filepath.start()
+        self.addCleanup(filepath.stop)
         self.config_test = config._Config()
 
-    def tearDown(self):
-        """Remove temporary config file."""
-        if os.path.exists(self.TEMP_FILENAME):
-            os.remove(self.TEMP_FILENAME)
-        self.config_patch.stop()
+    def test_save_through_symlink(self):
+        """Saving twice preserves a relative link and updates its target."""
+        directory = os.path.dirname(self.filename)
+        os.mkdir(os.path.join(directory, 'settings'))
+        relative = os.path.join('settings', 'actual.cfg')
+        target = os.path.join(directory, relative)
+        try:
+            os.symlink(relative, self.filename)
+        except OSError as exc:
+            if getattr(exc, 'winerror', None) == 1314:
+                self.skipTest('Creating symbolic links requires additional privileges')
+            raise
+
+        for value in (60, 90):
+            self.config_test.POLLING_TIME = value
+            self.config_test.save()
+            self.assertTrue(os.path.islink(self.filename))
+            self.assertEqual(os.readlink(self.filename), relative)
+            with mock.patch('recordium.config.FILEPATH', target):
+                self.assertEqual(config._Config().POLLING_TIME, value)
+
+    def test_failed_save_can_be_retried(self):
+        """A failed replacement leaves the previous config intact."""
+        self.config_test.POLLING_TIME = 60
+        self.config_test.save()
+        self.config_test.POLLING_TIME = 90
+        with mock.patch('recordium.utils.os.replace', side_effect=PermissionError):
+            with self.assertRaises(PermissionError):
+                self.config_test.save()
+        self.assertEqual(config._Config().POLLING_TIME, 60)
+        self.assertEqual(os.listdir(os.path.dirname(self.filename)), ['recordium.cfg'])
+        self.config_test.save()
+        self.assertEqual(config._Config().POLLING_TIME, 90)
 
     def test_set(self):
         """Basic test: setting and getting a key."""
